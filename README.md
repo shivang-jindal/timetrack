@@ -16,7 +16,8 @@ Stopped "Write release notes" after 42m (7f3c1a9e).
 
 ## Features
 
-- `start`, `resume`, `stop`, `status`, `log`, `report`, `projects`, `export`, `edit`, `delete`
+- `start`, `resume`, `stop`, `status`, `log`, `report`, `projects`, `export`, `edit`, `delete`, `completions`
+- Shell completions for bash, zsh, fish and PowerShell
 - One running timer at a time - starting a new task stops and reports the previous one
 - `resume` restarts the last task (or any entry by id) with its project and tags
 - `projects` shows all-time time per project, with session counts and the last active day
@@ -58,6 +59,7 @@ timetrack projects
 timetrack export --csv [--out <file>]
 timetrack edit <id> [--start <date>] [--end <date>]
 timetrack delete <id>
+timetrack completions <bash|zsh|fish|powershell>
 ```
 
 Examples:
@@ -90,6 +92,25 @@ to any unambiguous prefix.
 
 Durations are shown rounded to the nearest minute once they pass a minute
 (shorter values keep seconds); CSV exports contain exact seconds.
+
+## Shell completions
+
+`timetrack completions <shell>` prints a completion script for bash, zsh,
+fish or PowerShell, with every command and its flags.
+
+```sh
+# bash
+timetrack completions bash > ~/.local/share/bash-completion/completions/timetrack
+
+# zsh (any directory on your $fpath)
+timetrack completions zsh > "${fpath[1]}/_timetrack"
+
+# fish
+timetrack completions fish > ~/.config/fish/completions/timetrack.fish
+
+# PowerShell (add to your profile)
+timetrack completions powershell >> $PROFILE
+```
 
 ## Storage
 

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertFlags, assertNoPositionals, hasFlag, lastFlag, parseArgs, UsageError } from './args.ts';
 import { systemClock } from './clock.ts';
+import { completionScript } from './completions.ts';
 import { toCsv } from './csv.ts';
 import { dayKey, formatDateTime, formatDayLabel, formatTime, parseDateInput } from './dates.ts';
 import { entryDurationMs, formatDuration } from './duration.ts';
@@ -24,6 +25,7 @@ Usage:
   timetrack export --csv [--out <file>]
   timetrack edit <id> [--start <date>] [--end <date>]
   timetrack delete <id>
+  timetrack completions <bash|zsh|fish|powershell>
   timetrack --help
 
 Starting a task while another one runs stops the previous entry.
@@ -318,6 +320,15 @@ function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: C
     case 'delete':
       cmdDelete(tracker, clock, rest, io);
       return 0;
+    case 'completions': {
+      const parsed = parseArgs(rest);
+      assertFlags(parsed, []);
+      if (parsed.positionals.length !== 1) {
+        throw new UsageError('Usage: timetrack completions <bash|zsh|fish|powershell>');
+      }
+      io.out(completionScript(parsed.positionals[0]));
+      return 0;
+    }
     default:
       throw new UsageError(`Unknown command "${command}".`);
   }
