@@ -220,6 +220,23 @@ test('edit rejects an invalid date', (t) => {
   assert.match(result.err, /Invalid date/);
 });
 
+test('commands reject stray positional arguments', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+
+  for (const argv of [
+    ['status', 'junk'],
+    ['stop', 'junk'],
+    ['log', 'junk'],
+    ['report', 'junk'],
+    ['export', '--csv', 'junk'],
+  ]) {
+    const result = ctx.runCli(argv);
+    assert.equal(result.code, 1, argv.join(' '));
+    assert.match(result.err, /Unexpected argument "junk"/, argv.join(' '));
+  }
+});
+
 test('unknown command exits 1', (t) => {
   const ctx = setup();
   t.after(ctx.cleanup);

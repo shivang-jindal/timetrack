@@ -2,7 +2,7 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertFlags, hasFlag, lastFlag, parseArgs, UsageError } from './args.ts';
+import { assertFlags, assertNoPositionals, hasFlag, lastFlag, parseArgs, UsageError } from './args.ts';
 import { systemClock } from './clock.ts';
 import { toCsv } from './csv.ts';
 import { dayKey, formatDateTime, formatDayLabel, formatTime, parseDateInput } from './dates.ts';
@@ -126,6 +126,7 @@ function cmdStatus(tracker: Tracker, io: CliIO): void {
 function cmdLog(tracker: Tracker, clock: Clock, rest: readonly string[], io: CliIO): void {
   const parsed = parseArgs(rest, new Set(['project', 'since']));
   assertFlags(parsed, ['today', 'week', 'project', 'since']);
+  assertNoPositionals(parsed);
 
   const rangeFlags = ['today', 'week', 'since'].filter((name) => hasFlag(parsed, name));
   if (rangeFlags.length > 1) throw new UsageError('Use only one of --today, --week or --since.');
@@ -161,6 +162,7 @@ function cmdLog(tracker: Tracker, clock: Clock, rest: readonly string[], io: Cli
 function cmdReport(tracker: Tracker, rest: readonly string[], io: CliIO): void {
   const parsed = parseArgs(rest);
   assertFlags(parsed, ['week', 'month', 'json']);
+  assertNoPositionals(parsed);
   if (hasFlag(parsed, 'week') && hasFlag(parsed, 'month')) {
     throw new UsageError('Use either --week or --month, not both.');
   }
@@ -178,6 +180,7 @@ function cmdReport(tracker: Tracker, rest: readonly string[], io: CliIO): void {
 function cmdExport(tracker: Tracker, clock: Clock, rest: readonly string[], io: CliIO, cwd: string): void {
   const parsed = parseArgs(rest, new Set(['out']));
   assertFlags(parsed, ['csv', 'out']);
+  assertNoPositionals(parsed);
   if (!hasFlag(parsed, 'csv')) throw new UsageError('export needs --csv (only CSV is supported).');
 
   const entries = tracker.allEntries();
@@ -236,14 +239,20 @@ function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: C
     case 'start':
       cmdStart(tracker, rest, io);
       return 0;
-    case 'stop':
-      assertFlags(parseArgs(rest), []);
+    case 'stop': {
+      const parsed = parseArgs(rest);
+      assertFlags(parsed, []);
+      assertNoPositionals(parsed);
       cmdStop(tracker, io);
       return 0;
-    case 'status':
-      assertFlags(parseArgs(rest), []);
+    }
+    case 'status': {
+      const parsed = parseArgs(rest);
+      assertFlags(parsed, []);
+      assertNoPositionals(parsed);
       cmdStatus(tracker, io);
       return 0;
+    }
     case 'log':
       cmdLog(tracker, clock, rest, io);
       return 0;

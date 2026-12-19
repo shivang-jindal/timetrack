@@ -47,8 +47,17 @@ export function parseArgs(argv: readonly string[], valueFlags: ReadonlySet<strin
     if (valueFlags.has(name)) {
       let value: string | undefined;
       if (equals !== -1) value = token.slice(equals + 1);
-      else value = argv[++i];
-      if (value === undefined || value === '') throw new UsageError(`Missing value for --${name}.`);
+      else {
+        const next = argv[i + 1];
+        // A flag-shaped token is a forgotten value, not a value: without this
+        // check `--project --tag x` would set the project to "--tag".
+        if (next === undefined || next === '' || next.startsWith('--') || next === '-h') {
+          throw new UsageError(`Missing value for --${name}.`);
+        }
+        value = next;
+        i += 1;
+      }
+      if (value === '') throw new UsageError(`Missing value for --${name}.`);
       add(name, value);
     } else {
       if (equals !== -1) throw new UsageError(`--${name} does not take a value.`);
@@ -73,4 +82,10 @@ export function assertFlags(parsed: ParsedArgs, allowed: readonly string[]): voi
   for (const name of parsed.flags.keys()) {
     if (!allowedSet.has(name)) throw new UsageError(`Unknown option --${name}.`);
   }
+}
+
+/** Rejects bare arguments for commands that take none. */
+export function assertNoPositionals(parsed: ParsedArgs): void {
+  const [first] = parsed.positionals;
+  if (first !== undefined) throw new UsageError(`Unexpected argument "${first}".`);
 }
