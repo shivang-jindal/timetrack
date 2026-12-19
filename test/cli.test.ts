@@ -52,6 +52,45 @@ test('starting another task reports the stopped one', (t) => {
   assert.match(result.out, /Started "Second"/);
 });
 
+test('resume restarts the last task with its project and tags', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+
+  ctx.runCli(['start', 'Deep work', '--project', 'acme', '--tag', 'focus']);
+  ctx.clock.advance(30 * 60_000);
+  ctx.runCli(['stop']);
+  ctx.clock.advance(30 * 60_000);
+
+  const result = ctx.runCli(['resume']);
+  assert.equal(result.code, 0);
+  assert.match(result.out, /Resumed "Deep work" \[acme\] \([0-9a-f]{8}\) at 10:00\./);
+
+  const status = ctx.runCli(['status']);
+  assert.match(status.out, /Running "Deep work" \[acme\]/);
+});
+
+test('continue is an alias for resume', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+
+  ctx.runCli(['start', 'Task']);
+  ctx.clock.advance(10 * 60_000);
+  ctx.runCli(['stop']);
+
+  const result = ctx.runCli(['continue']);
+  assert.equal(result.code, 0);
+  assert.match(result.out, /Resumed "Task"/);
+});
+
+test('resume with an empty log exits 1', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+
+  const result = ctx.runCli(['resume']);
+  assert.equal(result.code, 1);
+  assert.match(result.err, /Nothing to resume/);
+});
+
 test('stop ends the timer and status goes idle', (t) => {
   const ctx = setup();
   t.after(ctx.cleanup);

@@ -264,4 +264,15 @@ export class Tracker {
       return cloneEntry(entry);
     });
   }
+
+  /**
+   * Starts a new entry with the task, project and tags of the most recent
+   * entry (or of `ref`), so a repeated task does not have to be retyped.
+   */
+  resume(ref?: string): StartResult {
+    const entries = this.allEntries();
+    if (entries.length === 0) throw new TrackerError('Nothing to resume: no entries yet.');
+    const source = ref === undefined ? entries[entries.length - 1] : resolveEntry(entries, ref);
+    return this.start({ task: source.task, project: source.project, tags: source.tags });
+  }
 }

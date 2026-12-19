@@ -8,13 +8,14 @@ import { toCsv } from './csv.ts';
 import { dayKey, formatDateTime, formatDayLabel, formatTime, parseDateInput } from './dates.ts';
 import { entryDurationMs, formatDuration } from './duration.ts';
 import { resolveHome, Store, type EnvLike } from './store.ts';
-import { Tracker, type Report, type ReportPeriod } from './tracker.ts';
+import { Tracker, type Report, type ReportPeriod, type StartResult } from './tracker.ts';
 import type { Clock } from './types.ts';
 
 const HELP = `timetrack - local time tracking with no account
 
 Usage:
   timetrack start <task> [--project <name>] [--tag <tag>]...
+  timetrack resume [id]
   timetrack stop
   timetrack status
   timetrack log [--today | --week | --since <date>] [--project <name>]
@@ -83,23 +84,38 @@ function printReport(report: Report, io: CliIO): void {
   }
 }
 
+function printStarted(result: StartResult, label: 'Started' | 'Resumed', io: CliIO): void {
+  for (const stopped of result.stopped) {
+    io.out(`Stopped ${quote(stopped.task)} after ${formatDuration(entryDurationMs(stopped, new Date(0)))} (${stopped.id}).\n`);
+  }
+  const project = result.entry.project ? ` [${result.entry.project}]` : '';
+  io.out(
+    `${label} ${quote(result.entry.task)}${project} (${result.entry.id}) at ${formatTime(new Date(result.entry.start))}.\n`,
+  );
+}
+
 function cmdStart(tracker: Tracker, rest: readonly string[], io: CliIO): void {
   const parsed = parseArgs(rest, new Set(['project', 'tag']));
   assertFlags(parsed, ['project', 'tag']);
   const task = parsed.positionals.join(' ').trim();
   if (task === '') throw new UsageError('Usage: timetrack start <task> [--project <name>] [--tag <tag>]');
 
-  const result = tracker.start({
-    task,
-    project: lastFlag(parsed, 'project'),
-    tags: parsed.flags.get('tag') ?? [],
-  });
+  printStarted(
+    tracker.start({
+      task,
+      project: lastFlag(parsed, 'project'),
+      tags: parsed.flags.get('tag') ?? [],
+    }),
+    'Started',
+    io,
+  );
+}
 
-  for (const stopped of result.stopped) {
-    io.out(`Stopped ${quote(stopped.task)} after ${formatDuration(entryDurationMs(stopped, new Date(0)))} (${stopped.id}).\n`);
-  }
-  const project = result.entry.project ? ` [${result.entry.project}]` : '';
-  io.out(`Started ${quote(result.entry.task)}${project} (${result.entry.id}) at ${formatTime(new Date(result.entry.start))}.\n`);
+function cmdResume(tracker: Tracker, rest: readonly string[], io: CliIO): void {
+  const parsed = parseArgs(rest);
+  assertFlags(parsed, []);
+  if (parsed.positionals.length > 1) throw new UsageError('Usage: timetrack resume [id]');
+  printStarted(tracker.resume(parsed.positionals[0]), 'Resumed', io);
 }
 
 function cmdStop(tracker: Tracker, io: CliIO): void {
@@ -238,6 +254,10 @@ function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: C
   switch (command) {
     case 'start':
       cmdStart(tracker, rest, io);
+      return 0;
+    case 'resume':
+    case 'continue':
+      cmdResume(tracker, rest, io);
       return 0;
     case 'stop': {
       const parsed = parseArgs(rest);

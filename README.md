@@ -16,8 +16,9 @@ Stopped "Write release notes" after 42m (7f3c1a9e).
 
 ## Features
 
-- `start`, `stop`, `status`, `log`, `report`, `export`, `edit`, `delete`
+- `start`, `resume`, `stop`, `status`, `log`, `report`, `export`, `edit`, `delete`
 - One running timer at a time - starting a new task stops and reports the previous one
+- `resume` restarts the last task (or any entry by id) with its project and tags
 - Per-day and per-project report totals, longest and average session
 - CSV export to stdout or a file
 - Editable history by short entry id (prefixes work)
@@ -47,6 +48,7 @@ dependencies.
 
 ```sh
 timetrack start <task> [--project <name>] [--tag <tag>]...
+timetrack resume [id]
 timetrack stop
 timetrack status
 timetrack log [--today | --week | --since <date>] [--project <name>]
@@ -62,6 +64,8 @@ Examples:
 timetrack start "Fix login bug" --project acme --tag urgent
 timetrack status
 timetrack stop
+timetrack resume          # restart the last task with its project and tags
+timetrack resume 7f3c1a9e # ...or any earlier entry
 
 timetrack log --today
 timetrack log --week --project acme

@@ -380,3 +380,45 @@ test('allEntries is sorted oldest first', (t) => {
     ['aaaaaaaa', 'bbbbbbbb', 'cccccccc'],
   );
 });
+
+test('resume restarts the most recent task with its project and tags', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+
+  const first = ctx.tracker.start({ task: 'Deep work', project: 'acme', tags: ['focus'] }).entry;
+  ctx.clock.advance(HOUR);
+  ctx.tracker.stop();
+  ctx.clock.advance(HOUR);
+
+  const resumed = ctx.tracker.resume();
+  assert.equal(resumed.entry.task, 'Deep work');
+  assert.equal(resumed.entry.project, 'acme');
+  assert.deepEqual(resumed.entry.tags, ['focus']);
+  assert.equal(resumed.entry.end, null);
+  assert.notEqual(resumed.entry.id, first.id);
+  assert.equal(ctx.tracker.status().running?.id, resumed.entry.id);
+});
+
+test('resume accepts an entry id and stops a running timer', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+
+  seed(ctx.store, [
+    entry({ id: 'aaaa0001', task: 'Older', start: localDate(2026, 1, 5, 9).toISOString() }),
+    entry({ id: 'aaaa0002', task: 'Newer', start: localDate(2026, 1, 5, 11).toISOString() }),
+  ]);
+  const running = ctx.tracker.start({ task: 'Running now' }).entry;
+
+  const resumed = ctx.tracker.resume('aaaa0001');
+  assert.equal(resumed.entry.task, 'Older');
+  assert.deepEqual(
+    resumed.stopped.map((item) => item.id),
+    [running.id],
+  );
+});
+
+test('resume fails on an empty log', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+  assert.throws(() => ctx.tracker.resume(), /Nothing to resume/);
+});
