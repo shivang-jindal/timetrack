@@ -1,0 +1,288 @@
+#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { assertFlags, hasFlag, lastFlag, parseArgs, UsageError } from './args.ts';
+import { systemClock } from './clock.ts';
+import { toCsv } from './csv.ts';
+import { dayKey, formatDateTime, formatDayLabel, formatTime, parseDateInput } from './dates.ts';
+import { entryDurationMs, formatDuration } from './duration.ts';
+import { resolveHome, Store, type EnvLike } from './store.ts';
+import { Tracker, type Report, type ReportPeriod } from './tracker.ts';
+import type { Clock } from './types.ts';
+
+const HELP = `timetrack - local time tracking with no account
+
+Usage:
+  timetrack start <task> [--project <name>] [--tag <tag>]...
+  timetrack stop
+  timetrack status
+  timetrack log [--today | --week | --since <date>] [--project <name>]
+  timetrack report [--week | --month] [--json]
+  timetrack export --csv [--out <file>]
+  timetrack edit <id> [--start <date>] [--end <date>]
+  timetrack delete <id>
+  timetrack --help
+
+Starting a task while another one runs stops the previous entry.
+
+Dates accept ISO timestamps (2026-12-19T09:30:00Z), "2026-12-19 09:30",
+2026-12-19, "today" and "yesterday". Entry ids may be abbreviated to an
+unambiguous prefix.
+
+Data is a JSON file in $TIMETRACK_HOME, or in the per-user data directory
+when that variable is not set.
+`;
+
+export interface CliIO {
+  out(text: string): void;
+  err(text: string): void;
+}
+
+const processIO: CliIO = {
+  out: (text) => process.stdout.write(text),
+  err: (text) => process.stderr.write(text),
+};
+
+export interface CliOptions {
+  clock?: Clock;
+  home?: string;
+  env?: EnvLike;
+  platform?: string;
+  cwd?: string;
+}
+
+function quote(value: string): string {
+  return `"${value}"`;
+}
+
+function printReport(report: Report, io: CliIO): void {
+  const range =
+    report.from !== null && report.to !== null
+      ? ` (${formatDayLabel(dayKey(new Date(report.from)))} - ${formatDayLabel(dayKey(new Date(Date.parse(report.to) - 1)))})`
+      : '';
+  io.out(`${report.label}${range}\n`);
+  io.out(
+    `Total: ${formatDuration(report.totalMs)} across ${report.sessionCount} ${
+      report.sessionCount === 1 ? 'session' : 'sessions'
+    }\n`,
+  );
+  if (report.sessionCount === 0) return;
+
+  io.out(`Average: ${formatDuration(report.averageMs)}   Longest: ${formatDuration(report.longestMs)}\n`);
+
+  io.out('\nBy day\n');
+  for (const { day, ms } of report.byDay) {
+    io.out(`${formatDayLabel(day).padEnd(14)} ${formatDuration(ms)}\n`);
+  }
+
+  io.out('\nBy project\n');
+  const width = Math.max(...report.byProject.map(({ project }) => project.length));
+  for (const { project, ms } of report.byProject) {
+    io.out(`${project.padEnd(width)}  ${formatDuration(ms)}\n`);
+  }
+}
+
+function cmdStart(tracker: Tracker, rest: readonly string[], io: CliIO): void {
+  const parsed = parseArgs(rest, new Set(['project', 'tag']));
+  assertFlags(parsed, ['project', 'tag']);
+  const task = parsed.positionals.join(' ').trim();
+  if (task === '') throw new UsageError('Usage: timetrack start <task> [--project <name>] [--tag <tag>]');
+
+  const result = tracker.start({
+    task,
+    project: lastFlag(parsed, 'project'),
+    tags: parsed.flags.get('tag') ?? [],
+  });
+
+  for (const stopped of result.stopped) {
+    io.out(`Stopped ${quote(stopped.task)} after ${formatDuration(entryDurationMs(stopped, new Date(0)))} (${stopped.id}).\n`);
+  }
+  const project = result.entry.project ? ` [${result.entry.project}]` : '';
+  io.out(`Started ${quote(result.entry.task)}${project} (${result.entry.id}) at ${formatTime(new Date(result.entry.start))}.\n`);
+}
+
+function cmdStop(tracker: Tracker, io: CliIO): void {
+  for (const entry of tracker.stop()) {
+    io.out(`Stopped ${quote(entry.task)} after ${formatDuration(entryDurationMs(entry, new Date(0)))} (${entry.id}).\n`);
+  }
+}
+
+function cmdStatus(tracker: Tracker, io: CliIO): void {
+  const status = tracker.status();
+  if (status.running === null) {
+    io.out(`No timer running. Today: ${formatDuration(status.todayMs)}.\n`);
+    return;
+  }
+  const project = status.running.project ? ` [${status.running.project}]` : '';
+  io.out(
+    `Running ${quote(status.running.task)}${project} (${status.running.id}) since ${formatTime(
+      new Date(status.running.start),
+    )} - ${formatDuration(status.elapsedMs, { round: false })} elapsed.\n`,
+  );
+  io.out(`Today: ${formatDuration(status.todayMs)}.\n`);
+}
+
+function cmdLog(tracker: Tracker, clock: Clock, rest: readonly string[], io: CliIO): void {
+  const parsed = parseArgs(rest, new Set(['project', 'since']));
+  assertFlags(parsed, ['today', 'week', 'project', 'since']);
+
+  const rangeFlags = ['today', 'week', 'since'].filter((name) => hasFlag(parsed, name));
+  if (rangeFlags.length > 1) throw new UsageError('Use only one of --today, --week or --since.');
+
+  const since = lastFlag(parsed, 'since');
+  const entries = tracker.list({
+    today: hasFlag(parsed, 'today'),
+    week: hasFlag(parsed, 'week'),
+    since: since === undefined ? undefined : parseDateInput(since, clock.now()),
+    project: lastFlag(parsed, 'project'),
+  });
+
+  if (entries.length === 0) {
+    io.out('No entries.\n');
+    return;
+  }
+
+  const now = clock.now();
+  let total = 0;
+  for (const entry of entries) {
+    const ms = entryDurationMs(entry, now);
+    total += ms;
+    const end = entry.end === null ? 'now' : formatTime(new Date(entry.end));
+    const project = entry.project ? ` [${entry.project}]` : '';
+    const tags = entry.tags.map((tag) => ` #${tag}`).join('');
+    io.out(
+      `${entry.id}  ${formatDateTime(new Date(entry.start))} - ${end}  ${formatDuration(ms).padStart(6)}  ${entry.task}${project}${tags}\n`,
+    );
+  }
+  io.out(`\nTotal: ${formatDuration(total)} across ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}.\n`);
+}
+
+function cmdReport(tracker: Tracker, rest: readonly string[], io: CliIO): void {
+  const parsed = parseArgs(rest);
+  assertFlags(parsed, ['week', 'month', 'json']);
+  if (hasFlag(parsed, 'week') && hasFlag(parsed, 'month')) {
+    throw new UsageError('Use either --week or --month, not both.');
+  }
+
+  const period: ReportPeriod = hasFlag(parsed, 'week') ? 'week' : hasFlag(parsed, 'month') ? 'month' : 'all';
+  const report = tracker.report(period);
+
+  if (hasFlag(parsed, 'json')) {
+    io.out(`${JSON.stringify(report, null, 2)}\n`);
+    return;
+  }
+  printReport(report, io);
+}
+
+function cmdExport(tracker: Tracker, clock: Clock, rest: readonly string[], io: CliIO, cwd: string): void {
+  const parsed = parseArgs(rest, new Set(['out']));
+  assertFlags(parsed, ['csv', 'out']);
+  if (!hasFlag(parsed, 'csv')) throw new UsageError('export needs --csv (only CSV is supported).');
+
+  const entries = tracker.allEntries();
+  const csv = toCsv(entries, clock.now());
+  const out = lastFlag(parsed, 'out');
+  if (out === undefined) {
+    io.out(csv);
+    return;
+  }
+  const target = resolve(cwd, out);
+  writeFileSync(target, csv);
+  io.out(`Wrote ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} to ${target}.\n`);
+}
+
+function cmdEdit(tracker: Tracker, clock: Clock, rest: readonly string[], io: CliIO): void {
+  const parsed = parseArgs(rest, new Set(['start', 'end']));
+  assertFlags(parsed, ['start', 'end']);
+  if (parsed.positionals.length !== 1) {
+    throw new UsageError('Usage: timetrack edit <id> [--start <date>] [--end <date>]');
+  }
+  const start = lastFlag(parsed, 'start');
+  const end = lastFlag(parsed, 'end');
+  if (start === undefined && end === undefined) {
+    throw new UsageError('Nothing to change: pass --start and/or --end.');
+  }
+
+  const now = clock.now();
+  const entry = tracker.edit(parsed.positionals[0], {
+    start: start === undefined ? undefined : parseDateInput(start, now),
+    end: end === undefined ? undefined : parseDateInput(end, now),
+  });
+  io.out(
+    `Updated ${entry.id}: ${formatDateTime(new Date(entry.start))} - ${
+      entry.end === null ? 'running' : formatDateTime(new Date(entry.end))
+    }  ${entry.task}\n`,
+  );
+}
+
+function cmdDelete(tracker: Tracker, clock: Clock, rest: readonly string[], io: CliIO): void {
+  const parsed = parseArgs(rest);
+  assertFlags(parsed, []);
+  if (parsed.positionals.length !== 1) throw new UsageError('Usage: timetrack delete <id>');
+
+  const entry = tracker.remove(parsed.positionals[0]);
+  io.out(`Deleted ${entry.id} ${quote(entry.task)} (${formatDuration(entryDurationMs(entry, clock.now()))}).\n`);
+}
+
+function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: CliIO, cwd: string): number {
+  const [command, ...rest] = argv;
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+    io.out(HELP);
+    return 0;
+  }
+
+  switch (command) {
+    case 'start':
+      cmdStart(tracker, rest, io);
+      return 0;
+    case 'stop':
+      assertFlags(parseArgs(rest), []);
+      cmdStop(tracker, io);
+      return 0;
+    case 'status':
+      assertFlags(parseArgs(rest), []);
+      cmdStatus(tracker, io);
+      return 0;
+    case 'log':
+      cmdLog(tracker, clock, rest, io);
+      return 0;
+    case 'report':
+      cmdReport(tracker, rest, io);
+      return 0;
+    case 'export':
+      cmdExport(tracker, clock, rest, io, cwd);
+      return 0;
+    case 'edit':
+      cmdEdit(tracker, clock, rest, io);
+      return 0;
+    case 'delete':
+      cmdDelete(tracker, clock, rest, io);
+      return 0;
+    default:
+      throw new UsageError(`Unknown command "${command}".`);
+  }
+}
+
+/** Runs the CLI. Returns the process exit code. */
+export function run(argv: readonly string[], io: CliIO = processIO, options: CliOptions = {}): number {
+  const clock = options.clock ?? systemClock;
+  try {
+    const home = options.home ?? resolveHome(options.env ?? process.env, options.platform ?? process.platform);
+    const tracker = new Tracker(new Store(home), clock);
+    return dispatch(argv, tracker, clock, io, options.cwd ?? process.cwd());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    io.err(`error: ${message}\n`);
+    if (error instanceof UsageError) io.err('Run "timetrack --help" for usage.\n');
+    return 1;
+  }
+}
+
+const invokedDirectly =
+  (import.meta as ImportMeta & { main?: boolean }).main ??
+  (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url));
+
+if (invokedDirectly) {
+  process.exitCode = run(process.argv.slice(2));
+}

@@ -1,0 +1,33 @@
+{
+  "name": "timetrack",
+  "version": "0.1.0",
+  "description": "Local-first time tracking CLI - an open-source replacement for Toggl Track's paid plans.",
+  "type": "module",
+  "bin": {
+    "timetrack": "./src/cli.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "test:watch": "node --test --watch \"test/*.test.ts\""
+  },
+  "keywords": [
+    "time-tracking",
+    "toggl",
+    "cli",
+    "productivity",
+    "local-first"
+  ],
+  "license": "MIT",
+  "author": "Shivang Jindal",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shivang-jindal/timetrack.git"
+  }
+}
