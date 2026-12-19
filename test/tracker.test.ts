@@ -422,3 +422,41 @@ test('resume fails on an empty log', (t) => {
   t.after(ctx.cleanup);
   assert.throws(() => ctx.tracker.resume(), /Nothing to resume/);
 });
+
+test('projects totals time and sessions per project, longest first', (t) => {
+  const ctx = setup(localDate(2026, 1, 6, 12));
+  t.after(ctx.cleanup);
+
+  seed(ctx.store, [
+    entry({
+      id: 'p1',
+      project: 'alpha',
+      start: localDate(2026, 1, 5, 9).toISOString(),
+      end: localDate(2026, 1, 5, 10).toISOString(),
+    }),
+    entry({
+      id: 'p2',
+      project: 'beta',
+      start: localDate(2026, 1, 5, 11).toISOString(),
+      end: localDate(2026, 1, 5, 12, 30).toISOString(),
+    }),
+    entry({
+      id: 'p3',
+      project: 'alpha',
+      start: localDate(2026, 1, 6, 9).toISOString(),
+      end: localDate(2026, 1, 6, 9, 30).toISOString(),
+    }),
+    entry({
+      id: 'p4',
+      project: null,
+      start: localDate(2026, 1, 6, 10).toISOString(),
+      end: localDate(2026, 1, 6, 10, 15).toISOString(),
+    }),
+  ]);
+
+  assert.deepEqual(ctx.tracker.projects(), [
+    { project: 'alpha', ms: 1.5 * HOUR, sessions: 2, lastStart: localDate(2026, 1, 6, 9).toISOString() },
+    { project: 'beta', ms: 1.5 * HOUR, sessions: 1, lastStart: localDate(2026, 1, 5, 11).toISOString() },
+    { project: '(no project)', ms: 0.25 * HOUR, sessions: 1, lastStart: localDate(2026, 1, 6, 10).toISOString() },
+  ]);
+});

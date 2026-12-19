@@ -65,6 +65,14 @@ export interface EditChanges {
   end?: Date;
 }
 
+export interface ProjectSummary {
+  project: string;
+  ms: number;
+  sessions: number;
+  /** Start of the most recent session in this project. */
+  lastStart: string;
+}
+
 function newId(taken: Set<string>): string {
   for (;;) {
     const id = randomUUID().replaceAll('-', '').slice(0, 8);
@@ -185,6 +193,28 @@ export class Tracker {
   /** All entries, oldest first (export order). */
   allEntries(): Entry[] {
     return this.store.load().entries.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  }
+
+  /**
+   * All-time totals per project, longest first. Unlike `report`, this is
+   * not limited to a period, which makes it the overview of where time goes.
+   */
+  projects(): ProjectSummary[] {
+    const now = this.clock.now();
+    const totals = new Map<string, ProjectSummary>();
+    for (const entry of this.store.load().entries) {
+      const project = entry.project ?? '(no project)';
+      const ms = entryDurationMs(entry, now);
+      const summary = totals.get(project);
+      if (summary === undefined) {
+        totals.set(project, { project, ms, sessions: 1, lastStart: entry.start });
+        continue;
+      }
+      summary.ms += ms;
+      summary.sessions += 1;
+      if (Date.parse(entry.start) > Date.parse(summary.lastStart)) summary.lastStart = entry.start;
+    }
+    return [...totals.values()].sort((a, b) => b.ms - a.ms || a.project.localeCompare(b.project));
   }
 
   report(period: ReportPeriod = 'all'): Report {

@@ -16,9 +16,10 @@ Stopped "Write release notes" after 42m (7f3c1a9e).
 
 ## Features
 
-- `start`, `resume`, `stop`, `status`, `log`, `report`, `export`, `edit`, `delete`
+- `start`, `resume`, `stop`, `status`, `log`, `report`, `projects`, `export`, `edit`, `delete`
 - One running timer at a time - starting a new task stops and reports the previous one
 - `resume` restarts the last task (or any entry by id) with its project and tags
+- `projects` shows all-time time per project, with session counts and the last active day
 - Per-day and per-project report totals, longest and average session
 - CSV export to stdout or a file
 - Editable history by short entry id (prefixes work)
@@ -53,6 +54,7 @@ timetrack stop
 timetrack status
 timetrack log [--today | --week | --since <date>] [--project <name>]
 timetrack report [--week | --month] [--json]
+timetrack projects
 timetrack export --csv [--out <file>]
 timetrack edit <id> [--start <date>] [--end <date>]
 timetrack delete <id>
@@ -73,6 +75,7 @@ timetrack log --week --project acme
 timetrack report            # all time
 timetrack report --week
 timetrack report --month --json
+timetrack projects          # time per project, all time
 
 timetrack export --csv
 timetrack export --csv --out hours.csv

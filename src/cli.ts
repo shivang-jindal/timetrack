@@ -20,6 +20,7 @@ Usage:
   timetrack status
   timetrack log [--today | --week | --since <date>] [--project <name>]
   timetrack report [--week | --month] [--json]
+  timetrack projects
   timetrack export --csv [--out <file>]
   timetrack edit <id> [--start <date>] [--end <date>]
   timetrack delete <id>
@@ -235,6 +236,32 @@ function cmdEdit(tracker: Tracker, clock: Clock, rest: readonly string[], io: Cl
   );
 }
 
+function cmdProjects(tracker: Tracker, rest: readonly string[], io: CliIO): void {
+  const parsed = parseArgs(rest);
+  assertFlags(parsed, []);
+  assertNoPositionals(parsed);
+
+  const projects = tracker.projects();
+  if (projects.length === 0) {
+    io.out('No projects yet.\n');
+    return;
+  }
+  const width = Math.max(...projects.map(({ project }) => project.length));
+  let totalMs = 0;
+  let totalSessions = 0;
+  for (const { project, ms, sessions, lastStart } of projects) {
+    totalMs += ms;
+    totalSessions += sessions;
+    const last = formatDayLabel(dayKey(new Date(lastStart)));
+    io.out(
+      `${project.padEnd(width)}  ${formatDuration(ms).padStart(7)}  ${String(sessions).padStart(3)} ${
+        sessions === 1 ? 'session ' : 'sessions'
+      }  last ${last}\n`,
+    );
+  }
+  io.out(`\nTotal: ${formatDuration(totalMs)} across ${totalSessions} ${totalSessions === 1 ? 'session' : 'sessions'}.\n`);
+}
+
 function cmdDelete(tracker: Tracker, clock: Clock, rest: readonly string[], io: CliIO): void {
   const parsed = parseArgs(rest);
   assertFlags(parsed, []);
@@ -278,6 +305,9 @@ function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: C
       return 0;
     case 'report':
       cmdReport(tracker, rest, io);
+      return 0;
+    case 'projects':
+      cmdProjects(tracker, rest, io);
       return 0;
     case 'export':
       cmdExport(tracker, clock, rest, io, cwd);

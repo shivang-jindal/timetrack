@@ -91,6 +91,33 @@ test('resume with an empty log exits 1', (t) => {
   assert.match(result.err, /Nothing to resume/);
 });
 
+test('projects lists per-project totals and a grand total', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+
+  ctx.runCli(['start', 'A', '--project', 'acme']);
+  ctx.clock.advance(60 * 60_000);
+  ctx.runCli(['stop']);
+  ctx.runCli(['start', 'B', '--project', 'acme']);
+  ctx.clock.advance(30 * 60_000);
+  ctx.runCli(['stop']);
+  ctx.runCli(['start', 'C']);
+  ctx.clock.advance(15 * 60_000);
+  ctx.runCli(['stop']);
+
+  const result = ctx.runCli(['projects']);
+  assert.equal(result.code, 0);
+  assert.match(result.out, /acme +1h 30m +2 sessions/);
+  assert.match(result.out, /\(no project\) +15m +1 session /);
+  assert.match(result.out, /Total: 1h 45m across 3 sessions\./);
+});
+
+test('projects with an empty log says so', (t) => {
+  const ctx = setup();
+  t.after(ctx.cleanup);
+  assert.match(ctx.runCli(['projects']).out, /No projects yet\./);
+});
+
 test('stop ends the timer and status goes idle', (t) => {
   const ctx = setup();
   t.after(ctx.cleanup);
