@@ -26,6 +26,7 @@ Stopped "Write release notes" after 42m (7f3c1a9e).
 - Editable history by short entry id (prefixes work)
 - Zero dependencies, no build step: Node 24 runs the TypeScript directly
 - Crash-safe storage: atomic writes, a lock around every update
+- Optional encryption at rest (AES-256-GCM) with `encrypt`/`decrypt`
 
 ## Install
 
@@ -60,6 +61,8 @@ timetrack export --csv [--out <file>]
 timetrack edit <id> [--start <date>] [--end <date>]
 timetrack delete <id>
 timetrack completions <bash|zsh|fish|powershell>
+timetrack encrypt [--yes]
+timetrack decrypt [--yes]
 ```
 
 Examples:
@@ -134,6 +137,40 @@ old file, so a crash can never leave a half-written database. Updates are
 guarded by a short-lived `timetrack.lock`, so two CLI invocations cannot
 overwrite each other. A corrupt data file is reported and left untouched
 rather than being silently replaced.
+
+## Encryption at rest
+
+The data file is plain JSON by default. Set `NEX_TIMETRACK_PASSPHRASE` and it
+is written AES-256-GCM encrypted instead, with the key derived from the
+passphrase via scrypt. Reads decrypt transparently; every other command works
+the same.
+
+```sh
+export NEX_TIMETRACK_PASSPHRASE="a long passphrase"
+timetrack encrypt --yes   # convert the existing file; the original is kept as timetrack.json.bak
+timetrack start "Private work"
+timetrack status
+
+timetrack decrypt --yes   # convert back to plain JSON
+```
+
+Encrypted files start with a `NEXENC1` header, so they are recognisable and
+never parsed as JSON. A wrong passphrase or a modified file fails the GCM
+authentication check and the command errors out - it never falls back to
+reading the file as plaintext. `encrypt` and `decrypt` ask for confirmation
+(unless `--yes`), keep the original as `.bak` and never delete or overwrite an
+existing `.bak`.
+
+Honest limits:
+
+- It protects a stolen file (a backup, a synced folder, a copied disk). It
+  does not protect a compromised machine: while a command runs, the
+  passphrase and the decrypted data are in memory.
+- The passphrase is not stored anywhere. Lose it and the data is gone - there
+  is no recovery.
+- File size and modification times are still visible.
+- The `.bak` left by `encrypt` holds the plaintext original; delete it once
+  the conversion is verified.
 
 ## Limits
 
