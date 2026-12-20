@@ -8,6 +8,7 @@ import { completionScript } from './completions.ts';
 import { toCsv } from './csv.ts';
 import { dayKey, formatDateTime, formatDayLabel, formatTime, parseDateInput } from './dates.ts';
 import { entryDurationMs, formatDuration } from './duration.ts';
+import { confirm, PASSPHRASE_ENV, promptPassphrase } from './passphrase.ts';
 import { resolveHome, Store, type EnvLike } from './store.ts';
 import { Tracker, type Report, type ReportPeriod, type StartResult } from './tracker.ts';
 import type { Clock } from './types.ts';
@@ -26,6 +27,8 @@ Usage:
   timetrack edit <id> [--start <date>] [--end <date>]
   timetrack delete <id>
   timetrack completions <bash|zsh|fish|powershell>
+  timetrack encrypt [--yes]
+  timetrack decrypt [--yes]
   timetrack --help
 
 Starting a task while another one runs stops the previous entry.
@@ -35,7 +38,9 @@ Dates accept ISO timestamps (2026-12-19T09:30:00Z), "2026-12-19 09:30",
 unambiguous prefix.
 
 Data is a JSON file in $TIMETRACK_HOME, or in the per-user data directory
-when that variable is not set.
+when that variable is not set. Set NEX_TIMETRACK_PASSPHRASE to encrypt that
+file at rest (AES-256-GCM); timetrack encrypt/decrypt convert an existing file
+and keep the original as <file>.bak.
 `;
 
 export interface CliIO {
@@ -273,7 +278,30 @@ function cmdDelete(tracker: Tracker, clock: Clock, rest: readonly string[], io: 
   io.out(`Deleted ${entry.id} ${quote(entry.task)} (${formatDuration(entryDurationMs(entry, clock.now()))}).\n`);
 }
 
-function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: CliIO, cwd: string): number {
+function cmdConvert(store: Store, rest: readonly string[], io: CliIO, direction: 'encrypt' | 'decrypt'): void {
+  const parsed = parseArgs(rest);
+  assertFlags(parsed, ['yes']);
+  assertNoPositionals(parsed);
+  // Resolve the passphrase first: no point asking for confirmation without a key.
+  store.requirePassphrase();
+  const verb = direction === 'encrypt' ? 'Encrypt' : 'Decrypt';
+  const question = `${verb} ${store.file}? The original is kept as ${store.file}.bak. [y/N] `;
+  if (!hasFlag(parsed, 'yes') && !(process.stdin.isTTY && confirm(question))) {
+    throw new UsageError('Aborted, nothing changed (pass --yes to convert without confirmation).');
+  }
+  const result = store.convert(direction);
+  if (result === 'missing') {
+    io.out('No data file yet; nothing to convert.\n');
+  } else if (result === 'already') {
+    io.out(direction === 'encrypt' ? 'The data file is already encrypted.\n' : 'The data file is already plain JSON.\n');
+  } else {
+    io.out(
+      `${direction === 'encrypt' ? 'Encrypted' : 'Decrypted'} ${store.file} (original kept as ${store.file}.bak).\n`,
+    );
+  }
+}
+
+function dispatch(argv: readonly string[], tracker: Tracker, store: Store, clock: Clock, io: CliIO, cwd: string): number {
   const [command, ...rest] = argv;
   if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
     io.out(HELP);
@@ -329,6 +357,12 @@ function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: C
       io.out(completionScript(parsed.positionals[0]));
       return 0;
     }
+    case 'encrypt':
+      cmdConvert(store, rest, io, 'encrypt');
+      return 0;
+    case 'decrypt':
+      cmdConvert(store, rest, io, 'decrypt');
+      return 0;
     default:
       throw new UsageError(`Unknown command "${command}".`);
   }
@@ -338,9 +372,15 @@ function dispatch(argv: readonly string[], tracker: Tracker, clock: Clock, io: C
 export function run(argv: readonly string[], io: CliIO = processIO, options: CliOptions = {}): number {
   const clock = options.clock ?? systemClock;
   try {
-    const home = options.home ?? resolveHome(options.env ?? process.env, options.platform ?? process.platform);
-    const tracker = new Tracker(new Store(home), clock);
-    return dispatch(argv, tracker, clock, io, options.cwd ?? process.cwd());
+    const env = options.env ?? process.env;
+    const home = options.home ?? resolveHome(env, options.platform ?? process.platform);
+    const store = new Store(home, {
+      passphrase: env[PASSPHRASE_ENV]?.trim() || undefined,
+      prompt: promptPassphrase,
+      stdinIsTTY: Boolean(process.stdin.isTTY),
+    });
+    const tracker = new Tracker(store, clock);
+    return dispatch(argv, tracker, store, clock, io, options.cwd ?? process.cwd());
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     io.err(`error: ${message}\n`);

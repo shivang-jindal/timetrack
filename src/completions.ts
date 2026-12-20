@@ -26,6 +26,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: 'edit', description: 'Change an entry', flags: ['--start', '--end'] },
   { name: 'delete', description: 'Delete an entry' },
   { name: 'completions', description: 'Print a shell completion script' },
+  { name: 'encrypt', description: 'Encrypt the data file at rest', flags: ['--yes'] },
+  { name: 'decrypt', description: 'Convert the data file back to plain JSON', flags: ['--yes'] },
   { name: 'help', description: 'Show help' },
 ];
 
@@ -122,7 +124,7 @@ function fish(): string {
   for (const command of COMMANDS) {
     const names = [command.name, ...(command.aliases ?? [])].join(' ');
     for (const flag of flagsFor(command)) {
-      const takesValue = flag !== '--help' && !['--today', '--week', '--month', '--json', '--csv'].includes(flag);
+      const takesValue = flag !== '--help' && !['--today', '--week', '--month', '--json', '--csv', '--yes'].includes(flag);
       const short = flag.replace(/^--/, '');
       lines.push(
         `complete -c ${PROGRAM} -n '__fish_seen_subcommand_from ${names}' -l ${short}${takesValue ? ' -r' : ''} -d '${short}'`,
