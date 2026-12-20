@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
+  existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -13,12 +14,27 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Db, Entry } from './types.ts';
+import { decryptBytes, encryptBytes, isEncrypted } from './crypto.ts';
+import { PASSPHRASE_ENV } from './passphrase.ts';
 
 export interface EnvLike {
   TIMETRACK_HOME?: string;
   XDG_DATA_HOME?: string;
   APPDATA?: string;
+  NEX_TIMETRACK_PASSPHRASE?: string;
 }
+
+/** Optional encryption at rest for the data file. */
+export interface StoreOptions {
+  /** Encrypt every write and decrypt every read when set. */
+  passphrase?: string;
+  /** Ask for a passphrase on a terminal when one is needed. */
+  prompt?: (question: string) => string;
+  stdinIsTTY?: boolean;
+}
+
+/** What a conversion did to the data file. */
+export type Conversion = 'converted' | 'already' | 'missing';
 
 const LOCK_STALE_MS = 10_000;
 const LOCK_TIMEOUT_MS = 2_000;
@@ -94,27 +110,82 @@ function assertEntry(value: unknown, index: number): Entry {
  * JSON-file persistence with atomic replacement (write temp file, fsync,
  * rename) and a short-lived lock file around read-modify-write updates so
  * two CLI invocations cannot overwrite each other's entries.
+ *
+ * With a passphrase set the file is encrypted at rest (AES-256-GCM) and read
+ * back transparently. Without one it stays plain JSON.
  */
 export class Store {
   readonly home: string;
   readonly file: string;
   readonly lockFile: string;
+  /** Set when the data file is encrypted at rest. */
+  passphrase: string | undefined;
+  private readonly prompt: ((question: string) => string) | undefined;
+  private readonly stdinIsTTY: boolean;
 
-  constructor(home: string) {
+  constructor(home: string, options: StoreOptions = {}) {
     this.home = home;
     this.file = join(home, 'timetrack.json');
     this.lockFile = join(home, 'timetrack.lock');
+    this.passphrase = options.passphrase;
+    this.prompt = options.prompt;
+    this.stdinIsTTY = options.stdinIsTTY ?? false;
+  }
+
+  /** Whether writes are encrypted at rest. */
+  get encrypted(): boolean {
+    return this.passphrase !== undefined;
+  }
+
+  /**
+   * The passphrase to use, asking on a terminal when none is configured.
+   * Throws rather than guessing when there is no way to ask.
+   */
+  requirePassphrase(): string {
+    if (this.passphrase !== undefined) return this.passphrase;
+    if (this.prompt !== undefined && this.stdinIsTTY) {
+      const answer = this.prompt('passphrase: ');
+      if (answer.length > 0) {
+        this.passphrase = answer;
+        return answer;
+      }
+    }
+    throw new Error(`no passphrase: set ${PASSPHRASE_ENV}${this.stdinIsTTY ? ' or type one at the prompt' : ''}`);
+  }
+
+  /** Decode the data file, failing closed on encryption errors. */
+  private decode(data: Buffer): string {
+    if (!isEncrypted(data)) {
+      if (this.passphrase !== undefined) {
+        throw new Error(
+          `${this.file} is not encrypted but ${PASSPHRASE_ENV} is set. Run "timetrack encrypt" first, or unset it.`,
+        );
+      }
+      return data.toString('utf8');
+    }
+    try {
+      return decryptBytes(data, this.requirePassphrase()).toString('utf8');
+    } catch (error) {
+      throw new Error(`${this.file}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Encode the data file, encrypting when a passphrase is set. */
+  private encode(text: string): Buffer {
+    if (this.passphrase === undefined) return Buffer.from(text, 'utf8');
+    return encryptBytes(Buffer.from(text, 'utf8'), this.passphrase);
   }
 
   load(): Db {
-    let raw: string;
+    let data: Buffer;
     try {
-      raw = readFileSync(this.file, 'utf8');
+      data = readFileSync(this.file);
     } catch (error) {
       if ((error as { code?: string }).code === 'ENOENT') return emptyDb();
       throw error;
     }
 
+    const raw = this.decode(data);
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -133,7 +204,54 @@ export class Store {
   }
 
   save(db: Db): void {
-    this.writeAtomic(`${JSON.stringify(db, null, 2)}\n`);
+    this.writeAtomic(this.encode(`${JSON.stringify(db, null, 2)}\n`));
+  }
+
+  /**
+   * Convert the data file to or from encrypted form, keeping the original as
+   * <file>.bak. Takes the lock so a concurrent update cannot slip in between
+   * the read and the swap.
+   */
+  convert(direction: 'encrypt' | 'decrypt'): Conversion {
+    const release = this.acquireLock();
+    try {
+      let data: Buffer;
+      try {
+        data = readFileSync(this.file);
+      } catch (error) {
+        if ((error as { code?: string }).code === 'ENOENT') return 'missing';
+        throw error;
+      }
+      const encrypted = isEncrypted(data);
+      if ((direction === 'encrypt') === encrypted) return 'already';
+
+      let contents: Buffer;
+      if (direction === 'encrypt') {
+        contents = encryptBytes(data, this.requirePassphrase());
+      } else {
+        try {
+          contents = decryptBytes(data, this.requirePassphrase());
+        } catch (error) {
+          throw new Error(`${this.file}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
+      const backup = `${this.file}.bak`;
+      if (existsSync(backup)) {
+        throw new Error(`backup already exists: ${backup}. Move it away first - it is never deleted automatically.`);
+      }
+      renameSync(this.file, backup);
+      try {
+        this.writeAtomic(contents);
+      } catch (error) {
+        // Put the original back rather than leaving it only in the .bak.
+        renameSync(backup, this.file);
+        throw error;
+      }
+      return 'converted';
+    } finally {
+      release();
+    }
   }
 
   /** Locked read-modify-write. Nothing is saved if `mutate` throws. */
@@ -149,7 +267,7 @@ export class Store {
     }
   }
 
-  private writeAtomic(contents: string): void {
+  private writeAtomic(contents: Buffer | string): void {
     mkdirSync(dirname(this.file), { recursive: true });
     const temp = join(dirname(this.file), `.timetrack.${process.pid}.${randomUUID()}.tmp`);
     const fd = openSync(temp, 'w', 0o600);
